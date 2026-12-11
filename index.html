@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f5f6f8">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Светофор VPN</title>
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#f5f6f8;color:#1c1f24;font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;
+  padding:max(24px,env(safe-area-inset-top)) 16px max(24px,env(safe-area-inset-bottom))}
+.box{background:#fff;border:2px solid #e2e5ea;border-radius:999px;padding:14px 18px;display:flex;gap:14px;
+  box-shadow:0 12px 30px #1c1f2414, inset 0 -3px 0 #eef0f3}
+.l{width:min(24vw,96px);aspect-ratio:1;border-radius:50%;background:#e9ecf0;box-shadow:inset 0 3px 6px #1c1f2412;transition:background .3s,box-shadow .3s}
+.r.on{background:#ff453a;box-shadow:0 0 28px #ff453a80}
+.y.on{background:#ffcc00;box-shadow:0 0 28px #ffcc0080;animation:p 1s infinite alternate}
+.g.on{background:#30c75a;box-shadow:0 0 28px #30c75a80}
+@keyframes p{to{opacity:.55}}
+@media(prefers-reduced-motion:reduce){.y.on{animation:none}}
+h1{margin:0;font-size:28px;text-align:center}
+#info{margin:0;color:#6b7280;text-align:center;font-size:15px;min-height:1.4em}
+.btn{display:block;width:min(90vw,340px);padding:16px;border-radius:14px;border:0;text-align:center;font:600 17px system-ui;text-decoration:none}
+#go{background:#30c75a;color:#fff}
+#go.off{background:#e5e7eb;color:#9ca3af;pointer-events:none}
+#again{background:#fff;color:#1c1f24;border:1px solid #d9dde3}
+label{color:#6b7280;font-size:14px;display:flex;gap:8px;align-items:center}
+select{font-size:16px;background:#fff;color:#1c1f24;border:1px solid #d9dde3;border-radius:8px;padding:6px}
+</style>
+</head>
+<body>
+<div class="box" aria-hidden="true"><div class="l r" id="r"></div><div class="l y" id="y"></div><div class="l g" id="g"></div></div>
+<h1 id="title">Проверка…</h1>
+<p id="info"></p>
+<a id="go" class="btn off" href="https://claude.ai/code">Открыть сессию Claude</a>
+<button id="again" class="btn" type="button">Проверить ещё раз</button>
+<label>Моя страна без VPN:
+  <select id="home">
+    <option value="RU">Россия</option><option value="BY">Беларусь</option><option value="KZ">Казахстан</option>
+    <option value="UZ">Узбекистан</option><option value="UA">Украина</option><option value="AM">Армения</option>
+  </select>
+</label>
+<script>
+{
+  // Сервисы, которые сообщают страну по IP. Пробуем по очереди.
+  const SOURCES = [
+    ['https://api.country.is/',  j => [j.country, j.ip]],
+    ['https://ipwho.is/',        j => [j.country_code, j.ip]],
+    ['https://ipapi.co/json/',   j => [j.country_code, j.ip]],
+  ];
+  const $ = id => document.getElementById(id);
+  const home = $('home');
+  try { home.value = localStorage.getItem('vpnHome') || 'RU'; } catch (e) {}
+  home.onchange = () => { try { localStorage.setItem('vpnHome', home.value); } catch (e) {} check(); };
+
+  function light(state, title, info) {
+    for (const [id, s] of [['r','red'],['y','yellow'],['g','green']]) $(id).classList.toggle('on', s === state);
+    $('title').textContent = title;
+    $('info').textContent = info || '';
+    $('go').classList.toggle('off', state !== 'green');
+    $('go').setAttribute('aria-disabled', state !== 'green');
+  }
+
+  async function lookup() {
+    for (const [url, pick] of SOURCES) {
+      try {
+        const ctrl = new AbortController();
+        const t = setTimeout(() => ctrl.abort(), 6000);
+        const res = await fetch(url, { cache: 'no-store', signal: ctrl.signal });
+        clearTimeout(t);
+        if (!res.ok) continue;
+        const [cc, ip] = pick(await res.json());
+        if (cc) return { cc: String(cc).toUpperCase(), ip: String(ip || '') };
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  let busy = false;
+  // quiet = фоновая перепроверка: огонь не мигает жёлтым, меняется только если состояние изменилось
+  async function check(quiet) {
+    if (busy) return; busy = true;
+    if (quiet !== true) light('yellow', 'Проверяю VPN…', '');
+    if (!navigator.onLine) { light('red', 'Нет интернета', 'Доступ к сессии закрыт'); busy = false; return; }
+    const r = await lookup();
+    if (!r) light('yellow', 'Не удалось проверить', 'Сервисы проверки не ответили. Попробуйте ещё раз.');
+    else if (r.cc === home.value) light('red', 'VPN выключен', 'Страна: ' + r.cc + ' · IP ' + r.ip + ' — доступ к сессии закрыт');
+    else light('green', 'VPN включён', 'Страна: ' + r.cc + ' · IP ' + r.ip + ' — доступ открыт');
+    busy = false;
+  }
+
+  $('again').onclick = () => check();
+  window.addEventListener('online', () => check());
+  window.addEventListener('offline', () => check());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+  setInterval(() => { if (!document.hidden) check(true); }, 15000);
+  check();
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
